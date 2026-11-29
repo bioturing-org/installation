@@ -1,6 +1,8 @@
 ## BioTuring System - GPU enterprise version installation guide
 This edition of the installation guide describes the installation process of BioTuring&reg; System for container runtime (Docker/Containerd), K8S, and standalone Linux machine.
 
+For synthetic installation checks, self-hosted runner requirements, coverage limits, and troubleshooting, see [Installation smoke CI](INSTALLATION_SMOKE.md).
+
 ## 1. Introduction
 BioTuring System is a GPU-accelerated single-cell and spatial platform developed by BioTuring&reg;. It dramatically increases the computing performance of single-cell and spatial analysis by harnessing the power of the graphics processing unit (GPU).
 <br/>

@@ -1,0 +1,55 @@
+name: Installation smoke
+
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installation-smoke-main
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    name: Synthetic installation smoke
+    if: github.repository == 'bioturing-org/installation' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, x64, bioturing-installation-smoke]
+    timeout-minutes: 5
+
+    steps:
+      - name: Verify protected repository context
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = 'bioturing-org/installation'
+          test "$GITHUB_REF" = 'refs/heads/main'
+          printf 'Running trusted-main installation smoke in %s\n' "$GITHUB_REPOSITORY"
+
+      - name: Check out trusted main
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: bioturing-org/installation
+          ref: main
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Check smoke prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          for command_name in bash base64 docker git openssl python3 timeout; do
+            command -v "$command_name" >/dev/null || {
+              printf 'Missing prerequisite: %s. See INSTALLATION_SMOKE.md.\n' "$command_name" >&2
+              exit 1
+            }
+          done
+          docker compose version
+          printf 'No Docker daemon, GPU, Kubernetes cluster, or registry credential is required.\n'
+
+      - name: Run synthetic installation smoke
+        shell: bash
+        timeout-minutes: 3
+        run: bash ./ci/installation-smoke.sh
