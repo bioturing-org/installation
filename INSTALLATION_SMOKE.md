@@ -45,7 +45,7 @@ Keep `main` protected and require appropriate review for workflow and installer 
 ## Runner prerequisites
 
 The GitHub-hosted Ubuntu 22.04 image includes Bash, Git, GNU coreutils, Python 3, the Docker CLI, and Docker Compose v2.
-The script checks every required command and verifies Docker Compose v2 before testing.
+The script checks Bash, Docker, Git, Python 3, and `timeout`, then verifies Docker Compose v2 before testing.
 GNU coreutils supplies `mktemp` and `timeout`.
 A Docker daemon, Helm, Kubernetes, NVIDIA drivers, GPUs, and registry credentials are not required.
 The test supplies a disabled `DOCKER_HOST` and invokes Docker only for Compose version and configuration rendering.
