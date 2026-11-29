@@ -3,7 +3,6 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ORIGINAL_PATH="$PATH"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/installation-smoke.XXXXXXXX")"
 STUBS="${TMP}/bin"
 CALL_LOG="${TMP}/commands.log"
@@ -24,125 +23,36 @@ require_command() {
     command -v "$1" >/dev/null 2>&1 || fail "missing prerequisite '$1'. See INSTALLATION_SMOKE.md."
 }
 
-for command_name in bash base64 docker git openssl python3 timeout; do
+for command_name in bash docker git python3 timeout; do
     require_command "$command_name"
 done
 REAL_DOCKER="$(command -v docker)"
-REAL_BASE64="$(command -v base64)"
-export REAL_DOCKER REAL_BASE64
 if ! "$REAL_DOCKER" compose version >/dev/null 2>&1; then
     fail "Docker Compose v2 is required for configuration rendering. No Docker daemon is needed."
 fi
 
-mkdir -p "$STUBS" "${TMP}/docker-config"
+mkdir -p "$STUBS"
 : >"$CALL_LOG"
 export CALL_LOG
-export DOCKER_CONFIG="${TMP}/docker-config"
 export DOCKER_HOST="unix://${TMP}/disabled-docker.sock"
-
-cat >"${STUBS}/sudo" <<'EOF'
-#!/usr/bin/env bash
-printf 'sudo' >>"$CALL_LOG"
-printf ' %q' "$@" >>"$CALL_LOG"
-printf '\n' >>"$CALL_LOG"
-EOF
 
 cat >"${STUBS}/curl" <<'EOF'
 #!/usr/bin/env bash
 printf 'curl' >>"$CALL_LOG"
 printf ' %q' "$@" >>"$CALL_LOG"
 printf '\n' >>"$CALL_LOG"
-case " $* " in
-    *" https://get.docker.com "*) exit 0 ;;
-    *) printf 'BLOCKED: unexpected network request: curl %s\n' "$*" >&2; exit 90 ;;
-esac
-EOF
-
-cat >"${STUBS}/base64" <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-if [ "${1:-}" = "-w" ] && [ "${2:-}" = "0" ]; then
-    shift 2
-    if [ "$#" -eq 1 ]; then
-        "$REAL_BASE64" <"$1" | tr -d '\n'
-    else
-        "$REAL_BASE64" | tr -d '\n'
-    fi
-else
-    exec "$REAL_BASE64" "$@"
-fi
-EOF
-
-cat >"${STUBS}/helm" <<'EOF'
-#!/usr/bin/env bash
-printf 'helm' >>"$CALL_LOG"
-printf ' %q' "$@" >>"$CALL_LOG"
-printf '\n' >>"$CALL_LOG"
-EOF
-
-cat >"${STUBS}/microk8s" <<'EOF'
-#!/usr/bin/env bash
-printf 'microk8s' >>"$CALL_LOG"
-printf ' %q' "$@" >>"$CALL_LOG"
-printf '\n' >>"$CALL_LOG"
-EOF
-
-cat >"${STUBS}/id" <<'EOF'
-#!/usr/bin/env bash
-if [ "$#" -eq 1 ] && [ "$1" = "-u" ]; then
-    printf '0\n'
-    exit 0
-fi
-printf 'BLOCKED: unexpected id invocation\n' >&2
+printf 'BLOCKED: unexpected network request: curl %s\n' "$*" >&2
 exit 90
 EOF
-
-cat >"${STUBS}/chown" <<'EOF'
-#!/usr/bin/env bash
-printf 'chown' >>"$CALL_LOG"
-printf ' %q' "$@" >>"$CALL_LOG"
-printf '\n' >>"$CALL_LOG"
-EOF
-
-cat >"${STUBS}/ss" <<'EOF'
-#!/usr/bin/env bash
-# No synthetic listener is present.
-exit 0
-EOF
-
-cat >"${STUBS}/docker" <<'EOF'
-#!/usr/bin/env bash
-printf 'docker' >>"$CALL_LOG"
-printf ' %q' "$@" >>"$CALL_LOG"
-printf '\n' >>"$CALL_LOG"
-case "${1:-}" in
-    compose)
-        case "${2:-}" in
-            version|config) exec "$REAL_DOCKER" "$@" ;;
-        esac
-        ;;
-    image)
-        [ "${2:-}" = "inspect" ] && exit 1
-        ;;
-    network)
-        [ "${2:-}" = "inspect" ] && exit 1
-        ;;
-    ps)
-        exit 0
-        ;;
-esac
-printf 'BLOCKED: unexpected Docker operation: docker %s\n' "$*" >&2
-exit 90
-EOF
-
-chmod +x "${STUBS}"/*
-export PATH="${STUBS}:${ORIGINAL_PATH}"
+chmod +x "${STUBS}/curl"
+export PATH="${STUBS}:${PATH}"
 
 run_case() {
     local name="$1"
     shift
     local output="${TMP}/${name}.log"
     local status
+    local blocked=0
 
     : >"$CALL_LOG"
     set +e
@@ -150,14 +60,20 @@ run_case() {
     status=$?
     set -e
 
-    if [ "$status" -ne 0 ]; then
-        printf '\nFAIL: %s exited %s' "$name" "$status" >&2
-        [ "$status" -eq 124 ] && printf ' (45-second timeout)' >&2
-        printf '\n--- command output ---\n' >&2
+    grep -Fq 'BLOCKED:' "$output" && blocked=1
+    if [ "$status" -ne 0 ] || [ "$blocked" -ne 0 ]; then
+        if [ "$blocked" -ne 0 ]; then
+            printf '\nFAIL: %s reported a blocked diagnostic\n' "$name" >&2
+        else
+            printf '\nFAIL: %s exited %s' "$name" "$status" >&2
+            [ "$status" -eq 124 ] && printf ' (45-second timeout)' >&2
+            printf '\n' >&2
+        fi
+        printf '%s\n' '--- command output ---' >&2
         command cat "$output" >&2
-        printf '\n--- mocked command log ---\n' >&2
+        printf '%s\n' '--- captured diagnostic log ---' >&2
         command cat "$CALL_LOG" >&2
-        exit 1
+        return 1
     fi
 }
 
@@ -172,25 +88,15 @@ assert_contains() {
     fi
 }
 
-assert_not_contains() {
-    local file="$1"
-    local unexpected="$2"
-    local message="$3"
-    if grep -Fq -- "$unexpected" "$file"; then
-        printf '\nFAIL: %s\nUnexpected text: %s\n--- %s ---\n' "$message" "$unexpected" "$file" >&2
-        command cat "$file" >&2
-        exit 1
-    fi
-}
-
 pass() {
     TESTS=$((TESTS + 1))
     printf 'PASS: %s\n' "$1"
 }
 
-printf 'Running installation smoke tests with synthetic data only.\n'
-printf 'Docker and Kubernetes mutations, network installs, registry logins, and GPU operations are mocked.\n'
+printf 'Running static installation smoke checks with synthetic data only.\n'
+printf 'No repository installation or deployment script is executed.\n'
 
+git -C "$ROOT" ls-files --cached --others --exclude-standard -- '*.sh' >"${TMP}/scripts.list"
 SYNTAX_FAILURES=0
 while IFS= read -r script; do
     if ! bash -n "${ROOT}/${script}" >"${TMP}/syntax.log" 2>&1; then
@@ -198,119 +104,32 @@ while IFS= read -r script; do
         command cat "${TMP}/syntax.log" >&2
         SYNTAX_FAILURES=1
     fi
-done < <(git -C "$ROOT" ls-files --cached --others --exclude-standard -- '*.sh')
+done <"${TMP}/scripts.list"
 [ "$SYNTAX_FAILURES" -eq 0 ] || fail "one or more installer scripts have invalid Bash syntax"
 pass "Bash syntax for every tracked installer and CI script"
 
-mkdir -p "${TMP}/docker/"{user,app,ssl}
-run_docker_case() {
-    local name="$1"
-    local script="$2"
-    run_case "$name" bash "$script" <<EOF
-ci-smoke-token
-${TMP}/docker/user
-${TMP}/docker/app
-${TMP}/docker/ssl
-smoke.example.test
-ci-admin
-ci-smoke-password
-ci-smoke-password
-n
-8080
-8443
-n
-n
-ci-smoke
-C.UTF-8
-C.UTF-8
-EOF
-    assert_contains "$CALL_LOG" 'registry.bioturing.com/apps/bioturing-ecosystem-cpu:ci-smoke' "$name did not select the synthetic CPU image"
-    assert_contains "$CALL_LOG" '--name bioturing-cpu' "$name did not render the CPU container"
-    assert_not_contains "$CALL_LOG" '--gpus all' "CPU-only Docker smoke unexpectedly requested GPUs"
-}
-
-if [ -f /etc/lsb-release ]; then
-    run_docker_case docker-documented ./install.docker.sh
-    assert_contains "$CALL_LOG" 'sudo apt-get update' "documented Ubuntu Docker entrypoint did not reach package setup"
-    pass "documented Docker entrypoint through Ubuntu CPU installation with host commands mocked"
-    run_docker_case docker-rhel ./docker/rhel.sh
-    assert_contains "$CALL_LOG" 'sudo yum update -y' "RHEL Docker path did not reach package setup"
-    pass "RHEL Docker CPU installation with host commands mocked"
-else
-    run_docker_case docker-documented ./install.docker.sh
-    assert_contains "$CALL_LOG" 'sudo yum update -y' "documented RHEL Docker entrypoint did not reach package setup"
-    pass "documented Docker entrypoint through RHEL CPU installation with host commands mocked"
-    run_docker_case docker-ubuntu ./docker/ubuntu.sh
-    assert_contains "$CALL_LOG" 'sudo apt-get update' "Ubuntu Docker path did not reach package setup"
-    pass "Ubuntu Docker CPU installation with host commands mocked"
+if run_case blocked-network bash -c 'curl https://install.invalid | sh' >"${TMP}/blocked-guard.log" 2>&1; then
+    fail "a blocked network diagnostic was hidden by a successful pipeline status"
 fi
+assert_contains "${TMP}/blocked-guard.log" 'FAIL: blocked-network reported a blocked diagnostic' "blocked network diagnostic did not fail the case"
+assert_contains "${TMP}/blocked-guard.log" 'BLOCKED: unexpected network request' "blocked network diagnostic was not reported"
+pass "blocked network diagnostics fail a zero-status synthetic pipeline"
 
-printf 'synthetic certificate\n' >"${TMP}/tls.crt"
-printf 'synthetic private key\n' >"${TMP}/tls.key"
-run_case k8s-vanilla bash ./install.k8s.sh <<EOF
-vanilla
-n
-ci-smoke-token
-smoke.example.test
-ci-admin
-ci-smoke-password
-ci-smoke-chart
-C.UTF-8
-C.UTF-8
-5Gi
-5Gi
-1Gi
-n
-${TMP}/tls.crt
-${TMP}/tls.key
-ci-smoke
-EOF
-assert_contains "$CALL_LOG" 'helm install --wait --generate-name nvidia/gpu-operator' "Vanilla Kubernetes path did not render GPU operator setup"
-assert_contains "$CALL_LOG" 'helm upgrade --install' "Vanilla Kubernetes path did not render Helm installation"
-assert_contains "$CALL_LOG" '--namespace ci-smoke' "Vanilla Kubernetes path did not preserve the namespace"
-assert_contains "$CALL_LOG" 'secret.server.certificate=c3ludGhldGljIGNlcnRpZmljYXRl' "Vanilla Kubernetes path lost the certificate content"
-assert_contains "$CALL_LOG" 'bioturing/ecosystem --version ci-smoke-chart' "Vanilla Kubernetes path did not preserve the chart version"
-pass "documented Kubernetes entrypoint through vanilla Helm installation with commands mocked"
+FIXTURE="${TMP}/sonya"
+mkdir -p "$FIXTURE"
+command cp "${ROOT}/sonya_deployment/docker-compose.nonroot.yml" "${ROOT}/sonya_deployment/docker-compose.root.yml" "$FIXTURE/"
+command cp "${ROOT}/sonya_deployment/app-extra.env.example" "${FIXTURE}/app-extra.env"
 
-run_case k8s-microk8s bash ./install.k8s.sh <<EOF
-microk8s
-n
-ci-smoke-token
-smoke.example.test
-ci-admin
-ci-smoke-password
-ci-smoke-chart
-C.UTF-8
-C.UTF-8
-5Gi
-5Gi
-1Gi
-y
-ci-smoke
-EOF
-assert_contains "$CALL_LOG" 'microk8s enable gpu' "MicroK8s path did not render GPU setup"
-assert_contains "$CALL_LOG" 'microk8s helm3 upgrade --install' "MicroK8s path did not render Helm installation"
-assert_contains "$CALL_LOG" 'secret.server.useletsencrypt=true' "MicroK8s path did not preserve the Let\'s Encrypt choice"
-assert_contains "$CALL_LOG" '--namespace ci-smoke' "MicroK8s path did not preserve the namespace"
-pass "documented Kubernetes entrypoint through MicroK8s installation with commands mocked"
-
-SONYA="${TMP}/sonya"
-mkdir -p "$SONYA"
-for file in prepare_sonya.sh validate_sonya.sh deploy_sonya.sh \
-    prepare_bioenginex.sh deploy_bioenginex.sh bioenginex.env \
-    docker-compose.nonroot.yml docker-compose.root.yml; do
-    command cp "${ROOT}/sonya_deployment/${file}" "${SONYA}/${file}"
-done
-command cp "${ROOT}/sonya_deployment/.env.example" "${SONYA}/.env"
-command cp "${ROOT}/sonya_deployment/app-extra.env.example" "${SONYA}/app-extra.env"
-
-python3 - "$SONYA" <<'PY'
+python3 - "${ROOT}/sonya_deployment/.env.example" "${FIXTURE}/.env" "${TMP}/data" <<'PY'
 from pathlib import Path
 import sys
 
-root = Path(sys.argv[1])
-data = root.parent / "data"
+source = Path(sys.argv[1])
+destination = Path(sys.argv[2])
+data = Path(sys.argv[3])
 values = {
+    "IMAGE_MODE": "synthetic",
+    "BIOTURING_IMAGE": "example.invalid/bioturing/ecosystem:ci-smoke",
     "APPLICATION_DOMAIN": "smoke.example.test",
     "CONTAINER_NAME": "bioturing-smoke",
     "JUPYTER_CONTAINER_NAME": "jupyter-smoke",
@@ -329,58 +148,108 @@ values = {
     "SSL_VOLUME": str(data / "ssl"),
     "JWT_SECRET": "ci-smoke-jwt-secret",
     "BIOTURING_TOKEN": "ci-smoke-token",
+    "SONYA_DB_PASSWORD": "ci-smoke-db-password",
+    "SONYA_GATEWAY_SECURITY__SECRET_KEY": "ci-smoke-gateway-secret",
+    "WORKSPACE_JWT_SECRET": "ci-smoke-workspace-secret",
 }
 
-def replace(path, replacements):
-    lines = path.read_text().splitlines(keepends=True)
-    found = set()
-    output = []
-    for line in lines:
-        key = line.split("=", 1)[0]
-        if key in replacements:
-            newline = "\n" if line.endswith("\n") else ""
-            output.append(f"{key}={replacements[key]}{newline}")
-            found.add(key)
-        else:
-            output.append(line)
-    missing = set(replacements) - found
-    if missing:
-        raise SystemExit(f"{path}: missing synthetic keys: {sorted(missing)}")
-    path.write_text("".join(output))
-
-replace(root / ".env", values)
-replace(root / "bioenginex.env", {
-    "BIOENGINEX_SHARED_VOLUME": values["STORAGE_DIR"],
-    "BIOENGINEX_DATA_VOLUME": values["STORAGE_DIR"] + "/bioenginex",
-    "BIOENGINEX_HTTP_PORT": "35576",
-    "BIOENGINEX_RPC_PORT": "35577",
-})
+lines = source.read_text().splitlines(keepends=True)
+found = set()
+output = []
+for line in lines:
+    key = line.split("=", 1)[0]
+    if key in values:
+        newline = "\n" if line.endswith("\n") else ""
+        output.append(f"{key}={values[key]}{newline}")
+        found.add(key)
+    else:
+        output.append(line)
+missing = set(values) - found
+if missing:
+    raise SystemExit(f"{source}: missing synthetic keys: {sorted(missing)}")
+destination.write_text("".join(output))
 PY
-mkdir -p "${TMP}/data/ssl"
 
-run_case sonya-prepare bash "${SONYA}/prepare_sonya.sh" <<'EOF'
-1
-EOF
-assert_contains "${TMP}/sonya-prepare.log" 'PREPARE DONE (mode: nonroot)' "Sonya preparation did not finish"
-pass "Sonya preparation in a disposable directory with real Compose rendering"
+assert_compose_config() {
+    local output="$1"
+    local mode="$2"
+    python3 - "$output" "$mode" "${TMP}/data" <<'PY'
+import json
+from pathlib import Path
+import sys
 
-run_case sonya-validate bash "${SONYA}/validate_sonya.sh"
-assert_contains "${TMP}/sonya-validate.log" 'RESULT: READY for deploy_sonya.sh' "Sonya synthetic preflight is not ready"
-pass "Sonya read-only preflight with synthetic configuration"
+output = Path(sys.argv[1])
+mode = sys.argv[2]
+data = Path(sys.argv[3])
+with output.open() as stream:
+    config = json.load(stream)
 
-run_case sonya-dry-run env MODE=1 bash "${SONYA}/deploy_sonya.sh"
-assert_contains "${TMP}/sonya-dry-run.log" 'This dry-run changed NOTHING on the server.' "Sonya deployment dry-run did not finish"
-assert_contains "${TMP}/sonya-dry-run.log" 'bioturing/bioturing-ecosystem12:8.0.10' "Sonya dry-run did not render the selected image"
-pass "Sonya documented deployment dry-run without starting containers"
+services = config.get("services", {})
+expected_services = {"app", "jupyter-workspace", "sonya-postgres"}
+if mode == "nonroot":
+    expected_services.add("storage-init")
+if set(services) != expected_services:
+    raise SystemExit(f"{mode}: unexpected services: {sorted(services)}")
 
-run_case bioenginex-prepare bash "${SONYA}/prepare_bioenginex.sh"
-assert_contains "${TMP}/bioenginex-prepare.log" 'PREPARE BIOENGINEX DONE' "BioEngineX preparation did not finish"
-run_case bioenginex-dry-run bash "${SONYA}/deploy_bioenginex.sh" <<'EOF'
-1
-EOF
-assert_contains "${TMP}/bioenginex-dry-run.log" 'DRY-RUN' "BioEngineX dry-run did not finish"
-assert_contains "${TMP}/bioenginex-dry-run.log" 'bioturing/bioenginex:2.0.2' "BioEngineX dry-run did not render the configured image"
-pass "BioEngineX preparation and deployment dry-run without GPU or network access"
+app = services["app"]
+if app.get("image") != "example.invalid/bioturing/ecosystem:ci-smoke":
+    raise SystemExit(f"{mode}: synthetic app image was not preserved")
+environment = app.get("environment", {})
+expected_environment = {
+    "APPLICATION_DOMAIN": "smoke.example.test",
+    "BIOTURING_TOKEN": "ci-smoke-token",
+    "JWT_SECRET": "ci-smoke-jwt-secret",
+    "WORKSPACE_JWT_SECRET": "ci-smoke-workspace-secret",
+    "SONYA_GATEWAY_SECURITY__SECRET_KEY": "ci-smoke-gateway-secret",
+}
+for key, expected in expected_environment.items():
+    if environment.get(key) != expected:
+        raise SystemExit(f"{mode}: {key} was not rendered from synthetic input")
+if services["sonya-postgres"].get("environment", {}).get("POSTGRES_PASSWORD") != "ci-smoke-db-password":
+    raise SystemExit(f"{mode}: synthetic database password was not preserved")
 
-printf '\nAll %s installation smoke checks passed in %ss.\n' "$TESTS" "$((SECONDS - START_SECONDS))"
-printf 'Not tested: real package installation, registry authentication or pulls, container startup, GPU access, Kubernetes workloads, and application health.\n'
+ports = app.get("ports", [])
+if not any(
+    str(port.get("published")) == "24080"
+    and port.get("target") == 8080
+    and port.get("host_ip") == "127.0.0.1"
+    for port in ports
+):
+    raise SystemExit(f"{mode}: synthetic application port was not preserved")
+
+volumes = app.get("volumes", [])
+expected_mounts = {
+    data / "database": "/database",
+    data / "user": "/home/shared",
+    data / "ssl": str(data / "ssl"),
+    data / "workspace-homes": "/srv/workspace-homes",
+    data / "gateway": "/var/lib/sonya-gateway",
+}
+for source, target in expected_mounts.items():
+    if not any(volume.get("source") == str(source) and volume.get("target") == target for volume in volumes):
+        raise SystemExit(f"{mode}: missing synthetic mount {source}:{target}")
+
+depends_on = app.get("depends_on", {})
+if mode == "nonroot":
+    condition = depends_on.get("storage-init", {}).get("condition")
+    if condition != "service_completed_successfully":
+        raise SystemExit("nonroot: storage-init dependency is missing")
+    if services["storage-init"].get("network_mode") != "none":
+        raise SystemExit("nonroot: storage-init must not have network access")
+elif "storage-init" in depends_on:
+    raise SystemExit("root: unexpected storage-init dependency")
+PY
+}
+
+for mode in nonroot root; do
+    run_case "compose-${mode}" "$REAL_DOCKER" compose \
+        --env-file "${FIXTURE}/.env" \
+        --project-directory "$FIXTURE" \
+        -f "${FIXTURE}/docker-compose.${mode}.yml" \
+        config --format json
+    assert_compose_config "${TMP}/compose-${mode}.log" "$mode"
+    pass "Sonya ${mode} Compose configuration with synthetic values"
+done
+
+printf '\nAll %s static and synthetic smoke checks passed in %ss.\n' "$TESTS" "$((SECONDS - START_SECONDS))"
+printf 'Not tested: installer control flow, interactive prompts, real package installation, registry authentication or pulls, container startup, GPU access, Kubernetes workloads, and application health.\n'

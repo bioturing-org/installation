@@ -1,6 +1,6 @@
 # Sonya deployment template
 
-For the CI coverage boundary and synthetic reproduction steps, see [Installation smoke CI](../INSTALLATION_SMOKE.md).
+For static Compose configuration checks, the CI coverage boundary, and synthetic reproduction steps, see [Installation smoke CI](../INSTALLATION_SMOKE.md).
 
 Copy this folder per tenant.
 
