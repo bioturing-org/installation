@@ -144,6 +144,7 @@ run_case() {
     local output="${TMP}/${name}.log"
     local status
 
+    : >"$CALL_LOG"
     set +e
     (cd "$ROOT" && timeout 45s "$@") >"$output" 2>&1
     status=$?

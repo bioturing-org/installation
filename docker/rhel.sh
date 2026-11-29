@@ -137,7 +137,7 @@ fi
 echo -e "${_BLUE}Installing docker${_NC}\n"
 RHEL_VERSION=$(uname -r | sed 's/^.*\(el[0-9]\+\).*$/\1/')
 if [ "$RHEL_VERSION" == "el7" ]; then
-    sudo cat >> /etc/yum.repos.d/docker-ce.repo << EOF
+    sudo tee -a /etc/yum.repos.d/docker-ce.repo >/dev/null << EOF
         [centos-extras]
         name=Centos extras - $basearch
         baseurl=http://mirror.centos.org/centos/7/extras/x86_64
