@@ -24,53 +24,35 @@ Docker Compose configuration rendering is real and does not require a Docker dae
 No workflow step pulls an image, authenticates to a registry, installs host packages, changes host certificates, creates swap, accesses a GPU, or starts a workload.
 
 This workflow does not prove registry availability, image integrity, NVIDIA driver or toolkit compatibility, GPU operation, Kubernetes scheduling, application startup, endpoint health, or partner-specific network access.
-A scheduled green result is a fast regression signal, not a replacement for an operator-approved installation rehearsal in a disposable partner-equivalent environment.
+A green result is a fast regression signal, not a replacement for an operator-approved installation rehearsal in a disposable partner-equivalent environment.
 The Sonya listener check is synthetic, and BioEngineX live validation is excluded because it requires a running Sonya network.
 
-## Schedule and trusted code boundary
+## Validation triggers and GitHub-hosted runner boundary
 
-The workflow runs daily at 06:17 UTC and through manual `workflow_dispatch` on `main` only.
-It has no `pull_request`, `pull_request_target`, branch push, or arbitrary-ref trigger.
-The checkout is explicitly pinned to `bioturing-org/installation` `main`, and the job token has only `contents: read` permission.
-The checkout action is pinned to a full commit SHA, and persisted Git credentials are disabled.
+Pull requests targeting `main` run automatically on GitHub-hosted `ubuntu-22.04`.
+The workflow also runs daily at 06:17 UTC and through manual `workflow_dispatch` on `main` only.
+It has no `pull_request_target`, branch push, public workflow input, or arbitrary checkout ref trigger.
+Pull request jobs check out the event's GitHub-generated merge SHA from the public base repository, while scheduled and manual jobs check out `main`.
+The job token has only `contents: read` permission, requests no secrets or other credentials, and disables persisted Git credentials.
+The checkout action is pinned to a full commit SHA, and `RUNNER_ENVIRONMENT` must be `github-hosted`.
 Each test case has a 45-second command timeout, the test step has a 3-minute limit, and the job has a 5-minute limit.
 
+GitHub provides a fresh managed virtual machine for each job, so no organization runner provisioning or registration is needed.
+Do not change `runs-on` to a self-hosted runner or add custom runner labels because pull request code must not execute on organization infrastructure.
 Keep `main` protected and require appropriate review for workflow and installer changes.
-Do not add fork code, public workflow inputs, or arbitrary checkout refs to this self-hosted workflow.
-The repository and `main` `if` condition is a scope guard only, not a security isolation boundary.
-
-## Required self-hosted runner isolation
-
-An organization administrator must provide an isolated runner before enabling this workflow.
-The exact required labels are `self-hosted`, `linux`, `x64`, and `bioturing-installation-smoke`.
-The custom `bioturing-installation-smoke` label must belong only to the dedicated runner group for this workflow.
-
-Use a dedicated GitHub runner group restricted to `bioturing-org/installation`, and restrict it to this approved workflow where the runner management platform supports workflow allowlists.
-Use a fresh single-tenant VM or equivalent isolated environment for every job and destroy it immediately afterward.
-Register the GitHub runner in ephemeral mode and do not reuse its workspace or runner identity.
-Provide no persistent credentials, partner configuration, production access, cloud instance credentials, shared caches, or reusable host state.
-Provide no route to partner or production networks and no access to internal services.
-Allow only the outbound GitHub access required for runner orchestration, the pinned action, and the public repository checkout.
-The smoke test itself does not need external package, registry, chart, or NVIDIA downloads.
-
-Runner provisioning, runner-group configuration, firewall policy, branch protection, and any live installation rehearsal remain operator responsibilities.
-If the organization cannot enforce a fresh isolated runner and the repository and workflow restrictions above, do not attach a self-hosted runner or describe this workflow as safely configured.
+Scheduled and manual runs retain their repository and `main` scope guard so a manual run against another ref is skipped.
 
 ## Runner prerequisites
 
-Use an Ubuntu 22.04 x86-64 guest as the supported smoke-runner image.
-Install Bash, Git, GNU coreutils, OpenSSL, Python 3, the Docker CLI, and Docker Compose v2 before registering the runner.
+The GitHub-hosted Ubuntu 22.04 image includes Bash, Git, GNU coreutils, OpenSSL, Python 3, the Docker CLI, and Docker Compose v2, and the workflow verifies each prerequisite before testing.
 GNU coreutils supplies `base64`, `mktemp`, and `timeout`.
 A Docker daemon, Helm, Kubernetes, NVIDIA drivers, GPUs, and registry credentials are not required.
-Do not expose a host Docker socket to the job.
 The test supplies a disabled synthetic `DOCKER_HOST` and permits the Docker CLI to execute only Compose `version` and `config` operations.
-
-A pending job usually means that no online ephemeral runner has all four required labels.
-Check the runner group and its repository restrictions rather than broadening access to a shared runner.
 
 ## Run and reproduce
 
-After this workflow reaches trusted `main`, open Actions, select `Installation smoke`, choose `Run workflow`, and select the `main` branch.
+Open or update a pull request targeting `main` to run the checks on GitHub-hosted `ubuntu-22.04`.
+After this workflow reaches trusted `main`, open Actions, select `Installation smoke`, choose `Run workflow`, and select the `main` branch for a manual run.
 A manual run against another ref is skipped by design.
 The daily schedule uses the default-branch workflow and also checks out `main` explicitly.
 
@@ -86,13 +68,13 @@ Use only the built-in synthetic values and never substitute real partner tokens,
 
 ## Troubleshooting
 
-- `Missing prerequisite` identifies the missing tool and means the runner image must be corrected before retrying.
+- `Missing prerequisite` identifies a tool that is no longer available in the GitHub-hosted image or a workflow prerequisite assumption that needs correction.
 - `Docker Compose v2 is required` means the CLI plugin is absent or unhealthy, and it does not mean that a Docker daemon must be started.
 - `SYNTAX FAIL` names the failing script and prints the exact `bash -n` diagnostic to reproduce locally.
 - `exited 124` means a case exceeded 45 seconds, so inspect the captured output for a changed prompt or a newly introduced blocking operation.
 - `BLOCKED: unexpected network request` or `BLOCKED: unexpected Docker operation` protects the synthetic boundary and identifies the exact new operation for review.
 - `Expected text` indicates an installer behavior assertion failed, and the diagnostic prints the relevant captured output or mocked command log.
 - A skipped manual run means the selected ref is not `main`, and no test should be expected to execute.
-- A waiting runner must satisfy all isolation rules, and using a general-purpose or persistent runner is not a valid workaround.
+- A queued job is waiting for GitHub-hosted capacity; do not substitute an organization or self-hosted runner.
 
 For package, registry, GPU, workload, and application-health failures, use the installation guide's operator checks in an approved disposable environment instead of weakening this workflow's public-repository boundary.

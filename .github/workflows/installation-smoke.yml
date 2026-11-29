@@ -1,6 +1,9 @@
 name: Installation smoke
 
 on:
+  pull_request:
+    branches:
+      - main
   schedule:
     - cron: '17 6 * * *'
   workflow_dispatch:
@@ -9,30 +12,41 @@ permissions:
   contents: read
 
 concurrency:
-  group: installation-smoke-main
-  cancel-in-progress: false
+  group: installation-smoke-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   smoke:
     name: Synthetic installation smoke
-    if: github.repository == 'bioturing-org/installation' && github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, linux, x64, bioturing-installation-smoke]
+    if: >-
+      github.repository == 'bioturing-org/installation' &&
+      (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-22.04
     timeout-minutes: 5
 
     steps:
-      - name: Verify protected repository context
+      - name: Verify workflow scope
         shell: bash
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = 'bioturing-org/installation'
-          test "$GITHUB_REF" = 'refs/heads/main'
-          printf 'Running trusted-main installation smoke in %s\n' "$GITHUB_REPOSITORY"
+          test "$RUNNER_ENVIRONMENT" = 'github-hosted'
+          if [ "$GITHUB_EVENT_NAME" = 'pull_request' ]; then
+            case "$GITHUB_REF" in
+              refs/pull/*/merge) ;;
+              *) printf 'Unexpected pull request ref: %s\n' "$GITHUB_REF" >&2; exit 1 ;;
+            esac
+            printf 'Running pull request installation smoke on a GitHub-hosted runner in %s\n' "$GITHUB_REPOSITORY"
+          else
+            test "$GITHUB_REF" = 'refs/heads/main'
+            printf 'Running trusted-main installation smoke in %s\n' "$GITHUB_REPOSITORY"
+          fi
 
-      - name: Check out trusted main
+      - name: Check out tested source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           repository: bioturing-org/installation
-          ref: main
+          ref: ${{ github.event_name == 'pull_request' && github.sha || 'main' }}
           fetch-depth: 1
           persist-credentials: false
 
