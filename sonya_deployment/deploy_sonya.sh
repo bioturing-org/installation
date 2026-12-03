@@ -77,39 +77,33 @@ confirm() {
 # Target: sibling 'database_backups' next to DATABASE_DIR (same volume) or
 # BACKUP_DIR override. Timestamped, kept forever (no pruning).
 backup_database() {
-  local src dst ts size free
-  src="$(grep '^DATABASE_DIR=' .env | head -1 | cut -d= -f2- | tr -d '\"')"
-  if [ -z "$src" ] || [ ! -d "$src" ]; then
-    log "backup: DATABASE_DIR '${src}' missing/empty — skipping backup"
-    return 0
-  fi
-  if [ -z "$(ls -A "$src" 2>/dev/null)" ]; then
-    log "backup: DATABASE_DIR empty (fresh install) — nothing to back up"
-    return 0
-  fi
-  dst="${BACKUP_DIR:-$(dirname "$src")/database_backups}"
-  ts="$(date -u +%Y%m%dT%H%M%SZ)"
-  mkdir -p "${dst}/${ts}"
-  size="$(du -sm "$src" 2>/dev/null | awk '{print $1}')"
-  free="$(df -Pm "$(dirname "$dst")" 2>/dev/null | awk 'NR==2{print $4}')"
-  if [ -n "$free" ] && [ -n "$size" ] && [ "$free" -lt "$size" ]; then
-    echo "!! WARNING: backup target has only ${free}MB free, database is ${size}MB"
-    read -rp "   Continue WITHOUT a safe backup? [y/N] " ANS
-    case "$ANS" in y|Y|yes|YES) log "backup skipped by operator"; return 0;; *) return 1;; esac
-  fi
-  log "backup: ${src} -> ${dst}/${ts} (${size}MB)"
-  if command -v rsync >/dev/null 2>&1; then
-    rsync -a "$src"/ "${dst}/${ts}"/
-  else
-    cp -a "$src"/. "${dst}/${ts}"/
-  fi
-  if [ $? -ne 0 ]; then
-    echo "!! WARNING: backup reported errors — check ${dst}/${ts}"
-    read -rp "   Continue deploy anyway? [y/N] " ANS
-    case "$ANS" in y|Y|yes|YES) return 0;; *) log "aborted by operator after backup failure"; return 1;; esac
-  fi
-  log "backup complete: ${dst}/${ts}"
-}
+     local src dst ts
+     src="$(grep '^DATABASE_DIR=' .env | head -1 | cut -d= -f2- | tr -d '\"')"
+     if [ -z "$src" ] || [ ! -d "$src" ]; then
+       log "backup: DATABASE_DIR '${src}' missing/empty — skipping backup"
+       return 0
+     fi
+     if [ -z "$(ls -A "$src" 2>/dev/null)" ]; then
+       log "backup: DATABASE_DIR empty (fresh install) — nothing to back up"
+       return 0
+     fi
+     dst="${BACKUP_DIR:-$(dirname "$src")/database_backups}"
+     ts="$(date -u +%Y%m%dT%H%M%SZ)"
+     mkdir -p "${dst}/${ts}" || return 1
+
+     log "backup: ${src} -> ${dst}/${ts}"
+     if command -v rsync >/dev/null 2>&1; then
+       rsync -a "$src"/ "${dst}/${ts}"/
+     else
+       cp -a "$src"/. "${dst}/${ts}"/
+     fi
+     if [ $? -ne 0 ]; then
+       echo "!! WARNING: backup reported errors — check ${dst}/${ts}"
+       read -rp "   Continue deploy anyway? [y/N] " ANS
+       case "$ANS" in y|Y|yes|YES) return 0;; *) log "aborted by operator after backup failure"; return 1;; esac
+     fi
+     log "backup complete: ${dst}/${ts}"
+   }
 
 # ------------------------------------------------------------------ menu ------
 echo "===================================================================="
