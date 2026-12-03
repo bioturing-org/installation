@@ -1,0 +1,44 @@
+name: Installation smoke
+
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installation-smoke-${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: Static and synthetic installation smoke
+    if: github.repository == 'bioturing-org/installation'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+
+    steps:
+      - name: Verify workflow scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = 'bioturing-org/installation'
+          test "$RUNNER_ENVIRONMENT" = 'github-hosted'
+          test "$GITHUB_EVENT_NAME" = 'pull_request'
+          test "$GITHUB_BASE_REF" = 'main'
+          printf 'Running pull request configuration smoke on a GitHub-hosted runner in %s\n' "$GITHUB_REPOSITORY"
+
+      - name: Check out tested source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Run static and synthetic installation smoke
+        shell: bash
+        timeout-minutes: 3
+        run: bash ./ci/installation-smoke.sh
