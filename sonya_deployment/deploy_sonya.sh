@@ -292,7 +292,7 @@ if [ "$MODE" = "2" ]; then
     fi
   fi
   echo "--- last 10 log lines per container ---"
-  for svc in app sonya-postgres jupyter-workspace; do
+  for svc in app sonya-postgres jupyter-workspace egress-proxy; do
     echo "===== $svc ====="
     ${COMPOSE} logs --tail 10 "$svc" 2>&1 | sed 's/^/  /'
     echo

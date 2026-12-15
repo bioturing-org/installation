@@ -58,7 +58,7 @@ services:
       - "${BIND_ADDRESS}:${APP_PORT_EXTRA:-}:${APP_CONTAINER_PORT_EXTRA:-4433}"
       # SSH — publish only if the legacy container did (legacy parity)
       # - "${SSH_BIND_ADDRESS}:${SSH_HOST_PORT}:22"
-    networks: [bioturing]
+    networks: [bioturing, sandbox-net]
     volumes:
       # /database = ecosystem database dir (legacy parity — REQUIRED)
       - ${DATABASE_DIR:?set DATABASE_DIR}:/database
@@ -102,10 +102,10 @@ services:
   # (sonya-gateway intentionally REMOVED — sonya runs inside the app image)
 
   jupyter-workspace:
-    image: bioturing/jupyter-workspace:b44eff0
+    image: bioturing/jupyter-workspace:1a8e579
     container_name: ${JUPYTER_CONTAINER_NAME:?set JUPYTER_CONTAINER_NAME in .env}
     restart: unless-stopped
-    networks: [bioturing]
+    networks: [sandbox-net]
     cpus: "4.0"
     mem_limit: 8g
     pids_limit: 4096
@@ -115,10 +115,63 @@ services:
         hard: 256
     environment:
       WORKSPACE_JWT_SECRET: ${WORKSPACE_JWT_SECRET:?Set WORKSPACE_JWT_SECRET}
+      HTTP_PROXY: http://egress-proxy:3128
+      HTTPS_PROXY: http://egress-proxy:3128
+      http_proxy: http://egress-proxy:3128
+      https_proxy: http://egress-proxy:3128
+      NO_PROXY: localhost,127.0.0.1
+      no_proxy: localhost,127.0.0.1
     volumes:
       - ${WORKSPACE_DATA_DIR:?Set WORKSPACE_DATA_DIR}:/data
       - ${WORKSPACE_HOMES_DIR:?Set WORKSPACE_HOMES_DIR}:/home
     stop_grace_period: 30s
+
+  egress-proxy:
+    image: docker.io/ubuntu/squid:7.2-26.04@sha256:51e524f1b8c72b5ce15c288ba0b1618771cee09dc1a317b0dd7d81dc4f441312
+    restart: unless-stopped
+    networks: [sandbox-net, egress-net]
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        cat > /tmp/squid.conf <<'EOF'
+        http_port 3128
+        max_filedescriptors 4096
+        shutdown_lifetime 1 seconds
+        cache deny all
+        access_log stdio:/dev/stdout
+        cache_log stdio:/dev/stderr
+        acl SSL_ports port 443
+        acl Safe_ports port 80
+        acl Safe_ports port 443
+        acl CONNECT method CONNECT
+        acl sandbox src 10.0.0.0/8
+        acl sandbox src 172.16.0.0/12
+        acl sandbox src 192.168.0.0/16
+        acl private_dst dst 10.0.0.0/8
+        acl private_dst dst 172.16.0.0/12
+        acl private_dst dst 192.168.0.0/16
+        acl private_dst dst 169.254.0.0/16
+        acl private_dst dst 127.0.0.0/8
+        acl private_dst dst 100.64.0.0/10
+        acl private_dst dst ::1
+        acl private_dst dst fc00::/7
+        acl private_dst dst fe80::/10
+        acl allowed_domains dstdomain .bioturing.com
+        acl allowed_domains dstdomain pypi.org
+        acl allowed_domains dstdomain files.pythonhosted.org
+        http_access deny !Safe_ports
+        http_access deny CONNECT !SSL_ports
+        http_access deny private_dst
+        http_access allow sandbox allowed_domains
+        http_access deny all
+        EOF
+        exec /usr/sbin/squid-gnutls -N -f /tmp/squid.conf
+    mem_limit: 512m
+    cpus: 1
+    logging:
+      driver: json-file
+      options: {max-size: "100m", max-file: "5"}
 
   sonya-postgres:
     image: postgres:17-alpine
@@ -146,3 +199,8 @@ networks:
     # ipam:
     #   config:
     #     - subnet: ${NETWORK_SUBNET}
+
+  sandbox-net:
+    internal: true
+
+  egress-net: {}
