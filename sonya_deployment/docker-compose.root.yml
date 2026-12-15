@@ -157,6 +157,9 @@ services:
         acl private_dst dst ::1
         acl private_dst dst fc00::/7
         acl private_dst dst fe80::/10
+        # If this deployment is not served from a *.bioturing.com domain,
+        # add its APPLICATION_DOMAIN here as well, e.g.:
+        #   acl allowed_domains dstdomain bioturing.example.com
         acl allowed_domains dstdomain .bioturing.com
         acl allowed_domains dstdomain pypi.org
         acl allowed_domains dstdomain files.pythonhosted.org
