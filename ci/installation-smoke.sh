@@ -185,7 +185,7 @@ with output.open() as stream:
     config = json.load(stream)
 
 services = config.get("services", {})
-expected_services = {"app", "jupyter-workspace", "sonya-postgres"}
+expected_services = {"app", "egress-proxy", "jupyter-workspace", "sonya-postgres"}
 if mode == "nonroot":
     expected_services.add("storage-init")
 if set(services) != expected_services:
