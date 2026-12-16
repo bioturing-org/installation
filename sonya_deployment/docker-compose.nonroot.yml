@@ -143,12 +143,9 @@ services:
         access_log stdio:/dev/stdout
         cache_log stdio:/dev/stderr
         acl SSL_ports port 443
-        acl Safe_ports port 80
-        acl Safe_ports port 443
+        acl Safe_ports port 80 443
         acl CONNECT method CONNECT
-        acl sandbox src 10.0.0.0/8
-        acl sandbox src 172.16.0.0/12
-        acl sandbox src 192.168.0.0/16
+        acl sandbox src 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
         acl private_dst dst 10.0.0.0/8
         acl private_dst dst 172.16.0.0/12
         acl private_dst dst 192.168.0.0/16
