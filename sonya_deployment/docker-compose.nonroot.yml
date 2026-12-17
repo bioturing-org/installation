@@ -143,12 +143,9 @@ services:
         access_log stdio:/dev/stdout
         cache_log stdio:/dev/stderr
         acl SSL_ports port 443
-        acl Safe_ports port 80
-        acl Safe_ports port 443
+        acl Safe_ports port 80 443
         acl CONNECT method CONNECT
-        acl sandbox src 10.0.0.0/8
-        acl sandbox src 172.16.0.0/12
-        acl sandbox src 192.168.0.0/16
+        acl sandbox src 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
         acl private_dst dst 10.0.0.0/8
         acl private_dst dst 172.16.0.0/12
         acl private_dst dst 192.168.0.0/16
@@ -158,17 +155,12 @@ services:
         acl private_dst dst ::1
         acl private_dst dst fc00::/7
         acl private_dst dst fe80::/10
-        acl allowed_domains dstdomain .bioturing.com
-        acl allowed_domains dstdomain pypi.org
-        acl allowed_domains dstdomain files.pythonhosted.org
+        acl allowed_domains dstdomain -n ${EGRESS_PROXY_ALLOWED_DOMAINS:?set EGRESS_PROXY_ALLOWED_DOMAINS in .env}
+        acl app_domain dstdomain -n ${APPLICATION_DOMAIN:?set APPLICATION_DOMAIN in .env}
         http_access deny !Safe_ports
         http_access deny CONNECT !SSL_ports
-        # If this deployment is not served from a *.bioturing.com domain,
-        # allow its APPLICATION_DOMAIN here. This rule sits above the
-        # private_dst deny, so it also works when the domain resolves to
-        # a private IP (on-prem), e.g.:
-        #   acl app_domain dstdomain bioturing.example.com
-        #   http_access allow sandbox app_domain
+        # Only this deployment's application domain may resolve to a private IP.
+        http_access allow sandbox app_domain
         http_access deny private_dst
         http_access allow sandbox allowed_domains
         http_access deny all

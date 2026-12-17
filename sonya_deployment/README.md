@@ -44,6 +44,13 @@ Non-interactive: `MODE=2 FORCE=YES CONFIRM=YES bash deploy_sonya.sh`
 In-container: 8080 = plain HTTP (publish this), 4433 = HTTPS.
 Health check: `GET /btstatus` returns 200 without auth.
 
+## Jupyter workspace egress
+
+`EGRESS_PROXY_ALLOWED_DOMAINS` in `.env` sets the Squid egress allowlist as a
+space-separated list of domains without schemes, ports, or paths. Private-IP
+destinations remain blocked even when their domain matches this list;
+`APPLICATION_DOMAIN` is the only deployment-specific exception.
+
 `/sonya-gateway/*` is handled INSIDE the app image (since 8.0.13 the sonya
 gateway runs in the app container — there is no separate sonya-gateway
 service anymore). No host proxy or published ports needed.
