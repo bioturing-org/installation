@@ -155,7 +155,7 @@ services:
         acl private_dst dst ::1
         acl private_dst dst fc00::/7
         acl private_dst dst fe80::/10
-        acl allowed_domains dstdomain -n .bioturing.com pypi.org files.pythonhosted.org
+        acl allowed_domains dstdomain -n ${EGRESS_PROXY_ALLOWED_DOMAINS:?set EGRESS_PROXY_ALLOWED_DOMAINS in .env}
         acl app_domain dstdomain -n ${APPLICATION_DOMAIN:?set APPLICATION_DOMAIN in .env}
         http_access deny !Safe_ports
         http_access deny CONNECT !SSL_ports
